@@ -1,0 +1,9 @@
+node_modules/
+.env
+data/
+playwright-report/
+test-results/
+*.log
+*.tcbackup
+*.tcbackup.partial
+.topchan-bnovo-backup.key

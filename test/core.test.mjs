@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { openDatabase } from '../server/db.mjs';
+import { seed } from '../server/seed.mjs';
+import { application } from '../server/http.mjs';
+import { policyRoutes } from '../server/policy.mjs';
+import { convertMinor,discountFor } from '../server/lib.mjs';
+
+test('Money and Tashkent discount rules use deterministic arithmetic',()=>{
+  assert.equal(convertMinor(2550,'12899.12345'),328928);
+  const policy={enabled:true,sources:['walk_in'],categories:['Small'],end:360,allNights:false,maximum:50000};
+  const start={source:'walk_in',category:'Small',arrival:'2026-11-22',days:2};
+  assert.equal(discountFor(policy,{...start,now:new Date('2026-11-22T18:00:00Z')}),10000);
+  assert.equal(discountFor(policy,{...start,now:new Date('2026-11-22T20:00:00Z')}),15000);
+  assert.equal(discountFor(policy,{...start,now:new Date('2026-11-22T22:00:00Z')}),20000);
+  assert.equal(discountFor(policy,{...start,now:new Date('2026-11-23T01:00:00Z')}),0);
+  assert.equal(discountFor(policy,{...start,source:'booking',now:new Date('2026-11-22T22:00:00Z')}),0);
+});
+
+test('Production-shaped workflows over HTTP and PostgreSQL',async ctx=>{
+  const db=await openDatabase();
+  await seed(db,{bootstrap:{username:'director',name:'Test Director',password:'test-director-2026!'}});
+  const now=()=>new Date('2026-11-22T19:15:00.000Z');
+  const server=application(db,{now,extensions:[policyRoutes],logger:{error:x=>ctx.diagnostic(JSON.stringify(x))}});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  ctx.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await db.close();});
+  const base='http://127.0.0.1:'+server.address().port;
+  const client=()=>{
+    let cookie='';
+    return async (path,method='GET',body,expected=200,headers={})=>{
+      const res=await fetch(base+'/api/'+path,{method,headers:{cookie,'x-topchan-request':'1','content-type':'application/json',...headers},
+        body:method==='GET'?undefined:JSON.stringify(body??{})});
+      if(res.headers.has('set-cookie')) cookie=res.headers.get('set-cookie').split(';')[0];
+      const data=await res.json();
+      if(expected) assert.equal(res.status,expected,JSON.stringify(data));
+      return {...data,httpStatus:res.status};
+    };
+  };
+  const director=client(), admin=client(), cook=client(), cleaner=client();
+  const credentials={username:'director',password:'test-director-2026!'};
+  const {user}=await director('login','POST',credentials);
+  assert.equal(user.mustChange,true);
+  await director('rooms','GET',null,403);
+  await director('password','POST',{current:credentials.password,password:'changed-password-2026!'});
+  const staff={};
+  for(const [role,browser] of [['admin',admin],['cook',cook],['housekeeping',cleaner]]){
+    const account={username:'test.'+role,name:'Test '+role,role,language:'en',password:'test-employee-2026!'};
+    const result=await director('employees','POST',account);staff[role]=result.id;
+    await browser('login','POST',{username:account.username,password:account.password});
+    await browser('password','POST',{current:account.password,password:'real-employee-password!'});
+  }
+  await cook('debts','GET',null,403);
+  await cook('contacts','GET',null,403);
+  await cleaner('contacts','GET',null,403);
+  await cleaner('reservations','GET',null,403);
+  await admin('employees','GET',null,403);
+  await admin('shifts','POST',{kind:'night',opening:500000},403,{origin:'https://other.example'});
+  const {items:rooms}=await admin('rooms');
+  assert.equal(rooms.filter(x=>!x.dorm).length,17);
+  assert.equal(rooms.filter(x=>x.dorm).flatMap(x=>x.beds).length,20);
+  const small=rooms.find(x=>x.name==='Small 1');
+  const dorm=rooms.find(x=>x.name==='Mixed Dormitory');
+  assert.deepEqual(small.prices,[{occupancy:1,usdCents:1800},{occupancy:2,usdCents:2200}]);
+  const reservation={guest:{name:'Test Guest'},roomId:small.id,arrival:'2026-11-23',departure:'2026-11-25',
+    adults:1,children:0,source:'walk_in',rate:'13000',guests:[{breakfast:true,dietary:'Vegetarian'}]};
+  const bookingQuote='reservations/quote?'+new URLSearchParams({roomId:small.id,arrival:reservation.arrival,
+    departure:reservation.departure,adults:'1',children:'0',source:reservation.source,rate:reservation.rate,city:'7000'});
+  const quote=await admin(bookingQuote);
+  assert.equal(quote.days,2);
+  assert.equal(quote.nightly,1800);
+  assert.equal(quote.total,475000);
+  await cook(bookingQuote,'GET',null,403);
+  const attempts=await Promise.all([admin('reservations','POST',reservation,null),director('reservations','POST',reservation,null)]);
+  assert.deepEqual(attempts.map(x=>x.httpStatus).sort(),[200,409]);
+  const key=attempts.find(x=>x.id).id;
+  await admin(bookingQuote,'GET',null,409);
+  assert.equal((await admin(bookingQuote+'&reservationId='+key)).total,quote.total);
+  const adjacent=await admin('reservations','POST',{...reservation,arrival:'2026-11-25',departure:'2026-11-27'});
+  assert.ok(adjacent.id);
+  const beds=await Promise.all(dorm.beds.slice(0,2).map(x=>admin('reservations','POST',{...reservation,roomId:dorm.id,bedId:x.id})));
+  assert.ok(beds.every(x=>x.id));
+  await admin('reservations','POST',{...reservation,roomId:dorm.id,bedId:dorm.beds[0].id},409);
+  const {id:shift}=await admin('shifts','POST',{kind:'night',opening:500000});
+  await db.one("UPDATE shifts SET start_at='2026-11-22T13:00:00Z' WHERE id=$1",[shift]);
+  await admin('reservations/'+key+'/transition','POST',{state:'checked_in'});
+  const levy=await director('levies','POST',{label:'Fixture rate',starts:'2026-11-01',amount:4000,reference:'Test fixture'});
+  const assessment=await admin('reservations/'+key+'/levy','POST',{rule:levy.id,people:1,collected:0,remitted:0,evidence:'Test evidence'});
+  assert.equal(assessment.assessed,8000);
+  let k=await cook('kitchen');assert.equal(k.portions,1);assert.equal(k.total,1);assert.deepEqual(k.dietary,['Vegetarian']);
+  assert.ok(!JSON.stringify(k).includes('Test Guest'));
+  const entry={operation:randomUUID(),kind:'payment',channel:'cash',reservationId:key,bucket:'accommodation',amount:68000,shiftId:shift};
+  await admin('ledger','POST',{...entry,shiftId:randomUUID()},409);
+  const first=await admin('ledger','POST',entry);
+  assert.equal((await admin('ledger','POST',entry)).id,first.id);
+  await admin('ledger','POST',{...entry,amount:1},409);
+  assert.equal((await admin('reservations/'+key)).balance.due,400000);
+  const card=await admin('ledger','POST',{...entry,operation:randomUUID(),channel:'terminal',amount:400000});
+  assert.equal((await admin('reservations/'+key)).balance.due,0);
+  const etg=await admin('reservations','POST',{...reservation,roomId:rooms.find(x=>x.name==='Small 2').id,source:'etg',
+    city:78000,externalId:'ETG-example-1'});
+  await admin('reservations','POST',{...reservation,roomId:rooms.find(x=>x.name==='Small 4').id,source:'etg',externalId:'ETG-example-1'},409);
+  await admin('ledger','POST',{operation:randomUUID(),kind:'partner',channel:'partner',reservationId:etg.id,
+    bucket:'accommodation',amount:3600,currency:'USD',rate:'13000',reference:'authorized-ref',notes:'Verified manual evidence'});
+  const bal=(await admin('reservations/'+etg.id)).balance;
+  assert.equal(bal.accommodation,0);assert.equal(bal.city,78000);
+  await admin('ledger','POST',{...entry,operation:randomUUID(),reservationId:etg.id,amount:1},409);
+  const correction={operation:randomUUID(),reversalOperation:randomUUID(),shiftId:shift,
+    amount:400000,channel:'transfer',reason:'Wrong payment channel'};
+  const path='ledger/'+card.id+'/correct';
+  await admin(path,'POST',correction,403);
+  await director(path,'POST',{...correction,amount:400001},409);
+  assert.equal((await director('ledger?shift='+shift+'&entry='+card.id)).items[0].reversed,false);
+  const corrected=await director(path,'POST',correction);
+  assert.equal((await director(path,'POST',correction)).id,corrected.id);
+  const shiftRecords=(await admin('ledger?shift='+shift)).items;
+  assert.ok(shiftRecords.every(row=>row.shift_id===shift));
+  assert.equal(shiftRecords.find(row=>row.id===card.id).reversed,true);
+  assert.equal(shiftRecords.find(row=>row.id===corrected.id).channel,'transfer');
+  assert.equal((await admin('reservations/'+key)).balance.due,0);
+  await director('ledger','POST',{operation:randomUUID(),kind:'reversal',reverses:corrected.id,notes:'Correction'});
+  assert.equal((await admin('reservations/'+key)).balance.due,400000);
+  await admin('reservations/'+key+'/transition','POST',{state:'checked_out'},409);
+  await admin('reservations/'+key+'/transition','POST',{state:'checked_out',acknowledge:true});
+  const clean=await cleaner('cleaning');
+  const task=clean.items.find(x=>x.room_id===small.id);
+  assert.equal(task.state,'dirty');assert.equal(task.departed,true);
+  await cleaner('cleaning/'+task.id+'/transition','POST',{state:'cleaning'});
+  await cleaner('cleaning/'+task.id+'/transition','POST',{state:'inspection',checklist:clean.checklist});
+  await cleaner('cleaning/'+task.id+'/transition','POST',{state:'clean'},403);
+  const roomInput={name:small.name,category:small.category,capacity:small.capacity,dorm:false,active:true,maintenance:true,prices:small.prices,beds:[]};
+  await director('rooms/'+small.id,'PUT',roomInput);
+  await admin('cleaning/'+task.id+'/transition','POST',{state:'clean'});
+  const finished=(await admin('rooms')).items.find(x=>x.id===small.id);
+  assert.equal(finished.maintenance,true);assert.equal(finished.cleaning,'clean');
+  await admin('reservations','POST',{...reservation,arrival:'2026-12-10',departure:'2026-12-11'},409);
+  k=await cook('kitchen');assert.equal(k.portions,0);
+  const journal=await admin('ledger');
+  assert.equal(journal.items.find(x=>x.id===first.id).shift_id,shift);
+  assert.equal(journal.items.find(x=>x.kind==='partner').shift_id,null);
+  assert.equal(Number(journal.items.find(x=>x.kind==='partner').rate_uzs),13000);
+  const current=(await admin('shifts')).current;
+  assert.equal(current.totals.expected,568000);assert.equal(current.totals.terminal,0);
+  await admin('shifts/'+shift+'/close','POST',{counted:565000},400);
+  const closing=await admin('shifts/'+shift+'/close','POST',{counted:565000,explanation:'Short counted',notes:'Handover'});
+  assert.equal(closing.difference,-3000);
+  await director('shifts/'+shift+'/review','POST');
+  await admin('ledger','POST',{...entry,operation:randomUUID(),amount:1},409);
+  await director('schedules','POST',{employee:staff.admin,day:'2026-11-23',kind:'night',start:'18:00',end:'09:00',state:'scheduled'});
+  const schedule=await director('schedules?start=2026-11-01&end=2026-11-30');
+  assert.equal(schedule.items.length,1);
+  const dashboard=await director('dashboard');
+  assert.equal(dashboard.stats.rooms,20);
+  assert.equal(dashboard.stats.maintenance,1);
+  assert.ok((await director('audit')).items.length>15);
+  await assert.rejects(db.one('DELETE FROM ledger WHERE id=$1',[first.id]),/Append-only history/);
+});
