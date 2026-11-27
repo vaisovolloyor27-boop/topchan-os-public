@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: topchan-os-preview
+    runtime: node
+    plan: free
+    buildCommand: npx --yes pnpm@11.25.0 install --frozen-lockfile
+    startCommand: node server/render-preview.mjs
+    healthCheckPath: /health
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1

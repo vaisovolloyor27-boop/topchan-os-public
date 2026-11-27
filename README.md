@@ -2,6 +2,10 @@
 
 TOPCHAN OS runs the front desk, kitchen, housekeeping, and director workspaces for Topchan Hostel, Tashkent. Each role uses the same PostgreSQL schema, and the server filters operations and data by employee permissions.
 
+## Hosted demo
+
+[Deploy the demo on Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fvaisovolloyor27-boop%2Ftopchan-os-public). The Blueprint launches one free web service with fictional records and gives it a public HTTPS address. Choose a demo role on the sign-in page. Demo changes are reset when the service restarts.
+
 ## Run locally
 
 On Windows, after installing the dependencies once, double-click `Open-TOPCHAN-OS.cmd`. It opens TOPCHAN OS in your browser and starts the local demo server when needed, including after a computer restart.
