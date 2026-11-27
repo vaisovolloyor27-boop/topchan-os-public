@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npx --yes pnpm@11.25.0 install --frozen-lockfile
-    startCommand: node server/render-preview.mjs
+    startCommand: node --liftoff-only --wasm-num-compilation-tasks=1 --max-old-space-size=128 server/render-preview.mjs
     healthCheckPath: /health
     autoDeployTrigger: 'off'
     envVars:
