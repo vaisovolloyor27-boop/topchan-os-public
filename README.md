@@ -4,7 +4,7 @@ TOPCHAN OS runs the front desk, kitchen, housekeeping, and director workspaces f
 
 ## Hosted demo
 
-[Deploy the demo on Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fvaisovolloyor27-boop%2Ftopchan-os-public). The Blueprint launches one free web service with fictional records and gives it a public HTTPS address. Choose a demo role on the sign-in page. Demo changes are reset when the service restarts.
+[Deploy the demo on Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fvaisovolloyor27-boop%2Ftopchan-os-public). The Blueprint launches a free web service and a private PostgreSQL database with fictional records. Choose a demo role on the HTTPS sign-in page. Demo changes persist while the [free database is active](https://render.com/docs/free#free-postgres), for 30 days after creation.
 
 ## Run locally
 

@@ -4,9 +4,19 @@ services:
     runtime: node
     plan: free
     buildCommand: npx --yes pnpm@11.25.0 install --frozen-lockfile
-    startCommand: node --liftoff-only --wasm-num-compilation-tasks=1 --max-old-space-size=128 server/render-preview.mjs
+    startCommand: node --max-old-space-size=128 server/render-preview.mjs
     healthCheckPath: /health
     autoDeployTrigger: 'off'
     envVars:
       - key: NODE_VERSION
         value: 24.22.1
+      - key: TOPCHAN_PREVIEW_DATABASE_URL
+        fromDatabase:
+          name: topchan-os-preview-db
+          property: connectionString
+
+databases:
+  - name: topchan-os-preview-db
+    databaseName: topchan_os_preview
+    plan: free
+    ipAllowList: []

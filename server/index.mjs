@@ -20,8 +20,11 @@ if(privateOrigin&&(!/^https:\/\/[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.ts\.net$/.test
 if(!['127.0.0.1','::1','localhost'].includes(host)&&!demo&&!secure) throw new Error('Set secure cookies and HTTPS before binding outside localhost.');
 if(secure&&!env.PUBLIC_ORIGIN?.startsWith('https://')) throw new Error('Secure mode requires an HTTPS PUBLIC_ORIGIN.');
 const dir=resolve(env.TOPCHAN_DATA_DIR??(demo?'data/demo':'data/live'));
-if(demo || !env.DATABASE_URL) await mkdir(dir,{recursive:true});
-const db=await openDatabase({url:demo?undefined:env.DATABASE_URL,dir});
+const databaseUrl=demo
+  ? (process.argv.includes('--render-preview') ? env.TOPCHAN_PREVIEW_DATABASE_URL : undefined)
+  : env.DATABASE_URL;
+if(!databaseUrl) await mkdir(dir,{recursive:true});
+const db=await openDatabase({url:databaseUrl,dir});
 const password=env.TOPCHAN_DIRECTOR_PASSWORD;
 await seed(db,{demo,bootstrap:{username:env.TOPCHAN_DIRECTOR_USERNAME?.toLowerCase(),name:env.TOPCHAN_DIRECTOR_NAME,
   password:password?.length>=12&&password.length<=128?password:undefined}});
